@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>AR Video Portal</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #000; font-family: 'Courier New', monospace; overflow: hidden; touch-action: none; }
+
+    /* ── Upload Screen ── */
+    #upload-screen {
+      position: fixed; inset: 0; z-index: 100;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: #080808;
+    }
+    .bg-glow {
+      position: absolute; inset: 0; pointer-events: none;
+      background:
+        radial-gradient(ellipse 70% 50% at 50% 70%, rgba(180,255,100,0.06) 0%, transparent 70%),
+        radial-gradient(ellipse 40% 30% at 80% 20%, rgba(100,255,180,0.04) 0%, transparent 60%);
+    }
+    .logo {
+      font-size: 10px; letter-spacing: 0.4em; color: rgba(255,255,255,0.2);
+      text-transform: uppercase; margin-bottom: 40px; position: relative;
+    }
+    .drop-zone {
+      position: relative; width: min(320px, 88vw); aspect-ratio: 16/10;
+      border: 1px solid rgba(255,255,255,0.1); border-radius: 3px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 14px; cursor: pointer; transition: all 0.2s;
+      background: rgba(255,255,255,0.02); overflow: hidden;
+    }
+    .drop-zone::after {
+      content: ''; position: absolute; inset: -1px; border-radius: 3px;
+      background: linear-gradient(135deg, rgba(160,255,80,0.2), transparent 50%);
+      opacity: 0; transition: opacity 0.3s; pointer-events: none;
+    }
+    .drop-zone:hover::after, .drop-zone.drag-over::after { opacity: 1; }
+    .drop-zone:hover, .drop-zone.drag-over {
+      border-color: rgba(140,255,70,0.4);
+      background: rgba(140,255,70,0.03);
+    }
+    .drop-icon { width: 40px; height: 40px; opacity: 0.25; transition: opacity 0.2s; }
+    .drop-zone:hover .drop-icon { opacity: 0.5; }
+    .drop-label { font-size: 11px; letter-spacing: 0.22em; color: rgba(255,255,255,0.3); text-transform: uppercase; }
+    .drop-sub { font-size: 10px; color: rgba(255,255,255,0.15); letter-spacing: 0.1em; }
+    #preview-video {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: contain; display: none; padding: 8px;
+    }
+    #file-input { display: none; }
+
+    #controls {
+      display: none; margin-top: 24px; width: min(320px, 88vw);
+      flex-direction: column; gap: 10px;
+    }
+    #controls.visible { display: flex; }
+    .ctrl-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .ctrl-label { font-size: 10px; letter-spacing: 0.2em; color: rgba(255,255,255,0.25); text-transform: uppercase; white-space: nowrap; }
+    input[type=range] {
+      -webkit-appearance: none; flex: 1; height: 1px;
+      background: rgba(255,255,255,0.12); outline: none; border-radius: 1px;
+    }
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none; width: 12px; height: 12px;
+      border-radius: 50%; background: rgba(160,255,80,0.8); cursor: pointer;
+    }
+    .ctrl-val { font-size: 10px; color: rgba(160,255,80,0.6); width: 30px; text-align: right; }
+
+    .launch-btn {
+      margin-top: 28px; padding: 13px 44px;
+      background: transparent; border: 1px solid rgba(255,255,255,0.15);
+      color: rgba(255,255,255,0.3); font-family: 'Courier New', monospace;
+      font-size: 10px; letter-spacing: 0.3em; text-transform: uppercase;
+      cursor: pointer; border-radius: 2px; transition: all 0.2s; display: none;
+    }
+    .launch-btn.ready { display: block; border-color: rgba(140,255,70,0.5); color: rgba(160,255,80,0.85); }
+    .launch-btn:hover { background: rgba(140,255,70,0.08); border-color: rgba(160,255,80,0.8); color: #fff; }
+
+    /* ── AR View ── */
+    #ar-view { display: none; position: fixed; inset: 0; z-index: 1; }
+    #camera-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #composite-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+    /* ── HUD ── */
+    #hud { display: none; position: fixed; inset: 0; z-index: 50; pointer-events: none; }
+    .hud-corner { position: absolute; width: 18px; height: 18px; opacity: 0.18; }
+    .hud-corner::before, .hud-corner::after { content: ''; position: absolute; background: #fff; }
+    .c-tl { top: 20px; left: 20px; }
+    .c-tl::before { width: 1px; height: 100%; top: 0; left: 0; }
+    .c-tl::after  { width: 100%; height: 1px; top: 0; left: 0; }
+    .c-tr { top: 20px; right: 20px; }
+    .c-tr::before { width: 1px; height: 100%; top: 0; right: 0; }
+    .c-tr::after  { width: 100%; height: 1px; top: 0; right: 0; }
+    .c-bl { bottom: 20px; left: 20px; }
+    .c-bl::before { width: 1px; height: 100%; bottom: 0; left: 0; }
+    .c-bl::after  { width: 100%; height: 1px; bottom: 0; left: 0; }
+    .c-br { bottom: 20px; right: 20px; }
+    .c-br::before { width: 1px; height: 100%; bottom: 0; right: 0; }
+    .c-br::after  { width: 100%; height: 1px; bottom: 0; right: 0; }
+
+    .hud-top {
+      position: absolute; top: 0; left: 0; right: 0;
+      padding: 18px 20px 0;
+      display: flex; justify-content: space-between; align-items: flex-start;
+    }
+    .hud-tag { font-size: 9px; letter-spacing: 0.3em; color: rgba(255,255,255,0.3); text-transform: uppercase; line-height: 1.8; }
+    .live-dot {
+      width: 5px; height: 5px; border-radius: 50%;
+      background: rgba(160,255,80,0.9); box-shadow: 0 0 6px rgba(140,255,60,0.7);
+      animation: blink 2s ease-in-out infinite; margin-top: 5px;
+    }
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+    .hud-bottom {
+      position: absolute; bottom: 0; left: 0; right: 0;
+      padding: 0 20px 28px;
+      display: flex; justify-content: space-between; align-items: flex-end;
+    }
+    .hint { font-size: 9px; letter-spacing: 0.16em; color: rgba(255,255,255,0.18); text-transform: uppercase; line-height: 2; }
+    .hud-btns { pointer-events: all; display: flex; gap: 8px; }
+    .hud-btn {
+      font-family: 'Courier New', monospace; font-size: 9px; letter-spacing: 0.18em;
+      text-transform: uppercase; color: rgba(255,255,255,0.25);
+      background: rgba(0,0,0,0.45); border: 1px solid rgba(255,255,255,0.08);
+      padding: 7px 14px; border-radius: 2px; cursor: pointer; transition: all 0.2s;
+      backdrop-filter: blur(4px);
+    }
+    .hud-btn:hover { color: rgba(160,255,80,0.8); border-color: rgba(140,255,70,0.3); }
+
+    #thresh-panel {
+      pointer-events: all;
+      position: absolute; bottom: 72px; right: 20px;
+      background: rgba(0,0,0,0.55); border: 1px solid rgba(255,255,255,0.08);
+      padding: 14px 16px; border-radius: 3px; backdrop-filter: blur(8px);
+      display: none; flex-direction: column; gap: 12px; min-width: 190px;
+    }
+    #thresh-panel.open { display: flex; }
+    .tp-row { display: flex; align-items: center; gap: 10px; }
+    .tp-label { font-size: 9px; letter-spacing: 0.15em; color: rgba(255,255,255,0.3); text-transform: uppercase; width: 64px; }
+    input[type=range].tp-range { flex: 1; height: 1px; background: rgba(255,255,255,0.1); }
+    .tp-val { font-size: 9px; color: rgba(160,255,80,0.6); width: 26px; text-align: right; }
+  </style>
+</head>
+<body>
+
+<!-- ── Upload Screen ── -->
+<div id="upload-screen">
+  <div class="bg-glow"></div>
+  <div class="logo">AR Video</div>
+
+  <div class="drop-zone" id="drop-zone">
+    <svg class="drop-icon" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <rect x="4" y="8" width="40" height="32" rx="2" stroke="white" stroke-width="1.5"/>
+      <polygon points="19,17 19,31 33,24" fill="white" opacity="0.6"/>
+    </svg>
+    <span class="drop-label">Drop video here</span>
+    <span class="drop-sub">mp4 · mov · webm</span>
+    <video id="preview-video" muted loop playsinline></video>
+  </div>
+
+  <div id="controls">
+    <div class="ctrl-row">
+      <span class="ctrl-label">Threshold</span>
+      <input type="range" id="thresh-slider" min="0" max="255" value="230" />
+      <span class="ctrl-val" id="thresh-val">230</span>
+    </div>
+    <div class="ctrl-row">
+      <span class="ctrl-label">Softness</span>
+      <input type="range" id="soft-slider" min="0" max="60" value="15" />
+      <span class="ctrl-val" id="soft-val">15</span>
+    </div>
+    <div class="ctrl-row">
+      <span class="ctrl-label">Size</span>
+      <input type="range" id="size-slider" min="10" max="100" value="50" />
+      <span class="ctrl-val" id="size-val">50%</span>
+    </div>
+  </div>
+
+  <input type="file" id="file-input" accept="video/*" />
+  <button class="launch-btn" id="launch-btn">Launch AR →</button>
+</div>
+
+<!-- ── AR View ── -->
+<div id="ar-view">
+  <canvas id="camera-canvas"></canvas>
+  <canvas id="composite-canvas"></canvas>
+</div>
+
+<!-- ── HUD ── -->
+<div id="hud">
+  <div class="hud-corner c-tl"></div>
+  <div class="hud-corner c-tr"></div>
+  <div class="hud-corner c-bl"></div>
+  <div class="hud-corner c-br"></div>
+  <div class="hud-top">
+    <div>
+      <div class="hud-tag">AR Video</div>
+      <div class="hud-tag" id="hud-status">Live</div>
+    </div>
+    <div class="live-dot"></div>
+  </div>
+  <div class="hud-bottom">
+    <div class="hint">Drag · pinch to scale</div>
+    <div class="hud-btns">
+      <button class="hud-btn" id="tune-btn">⚙ Tune</button>
+      <button class="hud-btn" id="reset-btn">↩ Reset</button>
+    </div>
+  </div>
+  <div id="thresh-panel">
+    <div class="tp-row">
+      <span class="tp-label">Threshold</span>
+      <input type="range" class="tp-range" id="hud-thresh" min="0" max="255" value="230" />
+      <span class="tp-val" id="hud-thresh-val">230</span>
+    </div>
+    <div class="tp-row">
+      <span class="tp-label">Softness</span>
+      <input type="range" class="tp-range" id="hud-soft" min="0" max="60" value="15" />
+      <span class="tp-val" id="hud-soft-val">15</span>
+    </div>
+    <div class="tp-row">
+      <span class="tp-label">Size</span>
+      <input type="range" class="tp-range" id="hud-size" min="10" max="100" value="50" />
+      <span class="tp-val" id="hud-size-val">50%</span>
+    </div>
+  </div>
+</div>
+
+<video id="ar-video" muted loop playsinline style="display:none"></video>
+
+<script>
+  let threshold = 230, softness = 15, videoSizePercent = 50;
+  let vidX = null, vidY = null, vidScale = 1.0;
+  let videoObjectURL = null, animFrame = null, cameraStream = null;
+
+  const uploadScreen  = document.getElementById('upload-screen');
+  const arView        = document.getElementById('ar-view');
+  const hud           = document.getElementById('hud');
+  const dropZone      = document.getElementById('drop-zone');
+  const fileInput     = document.getElementById('file-input');
+  const previewVideo  = document.getElementById('preview-video');
+  const controls      = document.getElementById('controls');
+  const launchBtn     = document.getElementById('launch-btn');
+  const cameraCanvas  = document.getElementById('camera-canvas');
+  const compCanvas    = document.getElementById('composite-canvas');
+  const arVideo       = document.getElementById('ar-video');
+  const threshPanel   = document.getElementById('thresh-panel');
+
+  const camCtx  = cameraCanvas.getContext('2d');
+  const compCtx = compCanvas.getContext('2d');
+  const offscreen = document.createElement('canvas');
+  const offCtx    = offscreen.getContext('2d', { willReadFrequently: true });
+
+  // ── File handling ──
+  dropZone.addEventListener('dragover',  e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+  dropZone.addEventListener('drop', e => { e.preventDefault(); dropZone.classList.remove('drag-over'); handleFile(e.dataTransfer.files[0]); });
+  dropZone.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => handleFile(fileInput.files[0]));
+
+  function handleFile(file) {
+    if (!file || !file.type.startsWith('video/')) return;
+    if (videoObjectURL) URL.revokeObjectURL(videoObjectURL);
+    videoObjectURL = URL.createObjectURL(file);
+    previewVideo.src = videoObjectURL;
+    previewVideo.style.display = 'block';
+    previewVideo.play();
+    controls.classList.add('visible');
+    launchBtn.classList.add('ready');
+  }
+
+  // ── Slider helpers ──
+  function bindSlider(id, valId, cb, suffix = '') {
+    const s = document.getElementById(id);
+    const v = document.getElementById(valId);
+    s.addEventListener('input', () => { cb(+s.value); v.textContent = s.value + suffix; });
+  }
+
+  bindSlider('thresh-slider', 'thresh-val', v => { threshold = v; document.getElementById('hud-thresh').value = v; document.getElementById('hud-thresh-val').textContent = v; });
+  bindSlider('soft-slider',   'soft-val',   v => { softness  = v; document.getElementById('hud-soft').value  = v; document.getElementById('hud-soft-val').textContent  = v; });
+  bindSlider('size-slider',   'size-val',   v => { videoSizePercent = v; vidX = null; vidY = null; document.getElementById('hud-size').value = v; document.getElementById('hud-size-val').textContent = v + '%'; }, '%');
+
+  bindSlider('hud-thresh', 'hud-thresh-val', v => { threshold = v; document.getElementById('thresh-slider').value = v; document.getElementById('thresh-val').textContent = v; });
+  bindSlider('hud-soft',   'hud-soft-val',   v => { softness  = v; document.getElementById('soft-slider').value  = v; document.getElementById('soft-val').textContent  = v; });
+  bindSlider('hud-size',   'hud-size-val',   v => { videoSizePercent = v; vidX = null; vidY = null; document.getElementById('size-slider').value = v; document.getElementById('size-val').textContent = v + '%'; }, '%');
+
+  // ── Launch AR ──
+  launchBtn.addEventListener('click', async () => {
+    if (!videoObjectURL) return;
+
+    try {
+      cameraStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+      });
+    } catch (e) {
+      alert('Camera access is required. Please allow camera access and reload.');
+      return;
+    }
+
+    arVideo.src = videoObjectURL;
+    await arVideo.play().catch(() => {});
+
+    uploadScreen.style.display = 'none';
+    arView.style.display = 'block';
+    hud.style.display = 'block';
+
+    resizeCanvases();
+    window.addEventListener('resize', resizeCanvases);
+
+    const camVideo = document.createElement('video');
+    camVideo.srcObject = cameraStream;
+    camVideo.muted = true;
+    camVideo.playsInline = true;
+    await camVideo.play();
+
+    startRenderLoop(camVideo);
+  });
+
+  function resizeCanvases() {
+    const w = window.innerWidth, h = window.innerHeight;
+    cameraCanvas.width  = w; cameraCanvas.height  = h;
+    compCanvas.width    = w; compCanvas.height    = h;
+  }
+
+  // ── Render Loop ──
+  function startRenderLoop(camVideo) {
+    function draw() {
+      const W = cameraCanvas.width, H = cameraCanvas.height;
+
+      // Draw camera
+      camCtx.drawImage(camVideo, 0, 0, W, H);
+
+      // Video dimensions
+      const vidW = arVideo.videoWidth  || 640;
+      const vidH = arVideo.videoHeight || 360;
+      const aspect = vidW / vidH;
+      const baseW = (W * videoSizePercent / 100) * vidScale;
+      const baseH = baseW / aspect;
+
+      if (vidX === null) vidX = (W - baseW) / 2;
+      if (vidY === null) vidY = (H - baseH) / 2;
+
+      // Chroma key on offscreen canvas
+      offscreen.width  = vidW;
+      offscreen.height = vidH;
+      offCtx.drawImage(arVideo, 0, 0, vidW, vidH);
+      const imageData = offCtx.getImageData(0, 0, vidW, vidH);
+      const d = imageData.data;
+
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i], g = d[i+1], b = d[i+2];
+        const brightness = (r * 0.299 + g * 0.587 + b * 0.114); // perceptual
+        const maxC = Math.max(r, g, b), minC = Math.min(r, g, b);
+        const saturation = maxC === 0 ? 0 : (maxC - minC) / maxC;
+
+        // Remove light/white/grey pixels (low saturation + high brightness)
+        if (brightness >= threshold && saturation < 0.3) {
+          const over = brightness - threshold;
+          const soft = Math.max(1, softness);
+          const alpha = Math.max(0, 1 - (over / soft));
+          d[i+3] = Math.round(alpha * 255);
+        }
+      }
+      offCtx.putImageData(imageData, 0, 0);
+
+      // Composite
+      compCtx.clearRect(0, 0, W, H);
+      compCtx.drawImage(offscreen, vidX, vidY, baseW, baseH);
+
+      animFrame = requestAnimationFrame(draw);
+    }
+    draw();
+  }
+
+  // ── Touch gestures ──
+  let lastTouch1 = null, lastPinchDist = null;
+
+  compCanvas.addEventListener('touchstart', e => {
+    e.preventDefault();
+    if (e.touches.length === 1) {
+      lastTouch1 = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      lastPinchDist = null;
+    } else if (e.touches.length === 2) {
+      lastTouch1 = null;
+      lastPinchDist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+    }
+  }, { passive: false });
+
+  compCanvas.addEventListener('touchmove', e => {
+    e.preventDefault();
+    const W = compCanvas.width, H = compCanvas.height;
+    const baseW = (W * videoSizePercent / 100) * vidScale;
+    const baseH = baseW / ((arVideo.videoWidth || 640) / (arVideo.videoHeight || 360));
+
+    if (e.touches.length === 1 && lastTouch1) {
+      const dx = e.touches[0].clientX - lastTouch1.x;
+      const dy = e.touches[0].clientY - lastTouch1.y;
+      if (vidX === null) vidX = (W - baseW) / 2;
+      if (vidY === null) vidY = (H - baseH) / 2;
+      vidX += dx; vidY += dy;
+      lastTouch1 = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    } else if (e.touches.length === 2 && lastPinchDist !== null) {
+      const dist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      vidScale = Math.max(0.1, Math.min(6, vidScale * (dist / lastPinchDist)));
+      lastPinchDist = dist;
+    }
+  }, { passive: false });
+
+  compCanvas.addEventListener('touchend', () => { lastTouch1 = null; lastPinchDist = null; });
+
+  // ── HUD buttons ──
+  document.getElementById('tune-btn').addEventListener('click', () => threshPanel.classList.toggle('open'));
+
+  document.getElementById('reset-btn').addEventListener('click', () => {
+    if (animFrame) cancelAnimationFrame(animFrame);
+    if (cameraStream) cameraStream.getTracks().forEach(t => t.stop());
+    arVideo.pause(); arVideo.src = '';
+    arView.style.display = 'none';
+    hud.style.display = 'none';
+    threshPanel.classList.remove('open');
+    vidX = null; vidY = null; vidScale = 1.0;
+    uploadScreen.style.display = 'flex';
+    previewVideo.style.display = 'none';
+    previewVideo.src = '';
+    controls.classList.remove('visible');
+    launchBtn.classList.remove('ready');
+    if (videoObjectURL) { URL.revokeObjectURL(videoObjectURL); videoObjectURL = null; }
+    fileInput.value = '';
+  });
+</script>
+</body>
+</html>
